@@ -14,3 +14,16 @@ const int kMinutosAntesPermitidos = 0;
 
 /// Hora del aviso "mañana tienes cita" (minutos desde la medianoche).
 const int kHoraAvisoDiaAntes = 20 * 60; // 8:00 p. m.
+
+/// Si no marca la pastilla, la alarma vuelve a sonar cada tantos minutos...
+const int kMinutosEntreAlarmas = 10;
+
+/// ...este número de veces (12 x 10 min = 2 horas).
+const int kRepeticiones = 12;
+
+/// Cuánto suena cada alarma si nadie la atiende.
+const int kSegundosSonando = 60;
+
+/// Días por adelantado y máximo de alarmas repetidas que se dejan programadas.
+const int kDiasInsistenciaProgramados = 7;
+const int kMaxRepeticionesProgramadas = 200;

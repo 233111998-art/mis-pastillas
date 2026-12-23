@@ -160,6 +160,7 @@ class AppState extends ChangeNotifier {
           medicinas: List.of(_medicinas),
           citas: List.of(_citas),
           nombre: _nombre,
+          yaTomada: (id, dia, min) => tomadaA(id, dia, min) != null,
         );
       } catch (e) {
         debugPrint('No se pudieron programar los avisos: $e');
@@ -217,6 +218,12 @@ class AppState extends ChangeNotifier {
     _tomas[clave] = DateTime.now();
     notifyListeners();
     await _guardarTomas();
+    try {
+      await Notificaciones.instance.quitarAviso(medId, minutos);
+    } catch (e) {
+      debugPrint('No se pudo quitar la alarma: $e');
+    }
+    await reprogramarAvisos(); // cancela las alarmas repetidas de esta toma
     return true;
   }
 
@@ -224,6 +231,7 @@ class AppState extends ChangeNotifier {
     _tomas.remove(claveToma(medId, dia, minutos));
     notifyListeners();
     await _guardarTomas();
+    await reprogramarAvisos();
   }
 
   /// Todas las tomas de un día, ordenadas por hora.

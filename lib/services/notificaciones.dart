@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
@@ -46,8 +47,12 @@ class Notificaciones {
   Notificaciones._();
   static final Notificaciones instance = Notificaciones._();
 
-  static const String canalId = 'recordatorio_pastillas';
-  static const String canalNombre = 'Recordatorios de pastillas';
+  // Android no deja cambiar el sonido de un canal ya creado: por eso es uno nuevo.
+  static const String canalId = 'alarma_pastillas_v1';
+  static const String canalNombre = 'Alarma de pastillas';
+  static const _sonido = RawResourceAndroidNotificationSound('alarma_pastilla');
+  static final Int64List _vibracion =
+      Int64List.fromList([0, 800, 300, 800, 300, 800]);
   static const String canalCitasId = 'recordatorio_citas';
   static const String canalCitasNombre = 'Consultas y laboratorios';
   static const String accionTomada = 'ya_me_la_tome';
@@ -120,6 +125,9 @@ class Notificaciones {
         canalNombre,
         description: 'Avisos para tomar tus pastillas a tiempo',
         importance: Importance.max,
+        sound: _sonido,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        vibrationPattern: _vibracion,
       ),
     );
     await _android?.createNotificationChannel(
@@ -209,7 +217,7 @@ class Notificaciones {
   // Programación
   // ---------------------------------------------------------------------------
 
-  NotificationDetails _detalles(String cuerpoLargo) {
+  NotificationDetails _detalles(String cuerpoLargo, {String? tag}) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
         canalId,
@@ -218,10 +226,18 @@ class Notificaciones {
         icon: 'ic_notificacion',
         color: const Color(0xFF6F4E37),
         importance: Importance.max,
-        priority: Priority.high,
-        category: AndroidNotificationCategory.reminder,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
         visibility: NotificationVisibility.public,
         ticker: 'Hora de tu pastilla',
+        tag: tag,
+        sound: _sonido,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        vibrationPattern: _vibracion,
+        // 4 = FLAG_INSISTENT: el sonido se repite hasta que atiendan el aviso...
+        additionalFlags: Int32List.fromList(<int>[4]),
+        // ...o hasta que pase este tiempo.
+        timeoutAfter: kSegundosSonando * 1000,
         styleInformation: BigTextStyleInformation(cuerpoLargo),
         actions: const [
           AndroidNotificationAction(
@@ -274,6 +290,7 @@ class Notificaciones {
     required List<Medicina> medicinas,
     required List<Cita> citas,
     required String nombre,
+    required bool Function(String medId, DateTime dia, int minutos) yaTomada,
   }) async {
     if (!_listo) return;
 
@@ -328,7 +345,32 @@ class Notificaciones {
       }
     }
 
-    // 3) Pastillas por unos días: un aviso por cada día que falta.
+    // 3) Insistencia: otra alarma cada pocos minutos mientras no se marque.
+    //    Va antes que las temporales largas para que siempre tenga lugar.
+    final repeticiones = <({Medicina m, DateTime dia, int minutos, tz.TZDateTime cuando})>[];
+    for (var d = -1; d <= kDiasInsistenciaProgramados; d++) {
+      final dia = sumarDias(hoy, d);
+      for (final m in medicinas.where((m) => m.activaEn(dia))) {
+        for (final minutos in m.horarios) {
+          if (yaTomada(m.id, dia, minutos)) continue;
+          final base = _en(dia, minutos);
+          for (var i = 1; i <= kRepeticiones; i++) {
+            final cuando = base.add(Duration(minutes: kMinutosEntreAlarmas * i));
+            if (cuando.isAfter(ahora)) {
+              repeticiones.add((m: m, dia: dia, minutos: minutos, cuando: cuando));
+            }
+          }
+        }
+      }
+    }
+    repeticiones.sort((a, b) => a.cuando.compareTo(b.cuando));
+    for (final r in repeticiones.take(kMaxRepeticionesProgramadas)) {
+      if (!hayLugar()) return;
+      await _programarToma(id++, r.m, r.minutos, r.cuando, modo, nombre,
+          diaDeLaDosis: r.dia, fechaEnPayload: r.dia, insistencia: true);
+    }
+
+    // 4) Pastillas por unos días: un aviso por cada día que falta.
     for (final m in medicinas.where((m) => !m.esPermanente)) {
       if (m.terminadaEn(hoy)) continue;
       final fin = m.fechaFin!;
@@ -347,6 +389,20 @@ class Notificaciones {
     }
   }
 
+  String _tag(String medId, int minutos) => '$medId|$minutos';
+
+  /// Calla y quita la alarma que esté sonando de esa toma.
+  Future<void> quitarAviso(String medId, int minutos) async {
+    if (!_listo || !_esAndroid) return;
+    final activas = await _android?.getActiveNotifications() ?? [];
+    for (final a in activas) {
+      final id = a.id;
+      if (id != null && a.tag == _tag(medId, minutos)) {
+        await _plugin.cancel(id: id, tag: a.tag);
+      }
+    }
+  }
+
   Future<void> _programarToma(
     int id,
     Medicina m,
@@ -357,21 +413,25 @@ class Notificaciones {
     required DateTime diaDeLaDosis,
     DateTimeComponents? repetir,
     DateTime? fechaEnPayload,
+    bool insistencia = false,
   }) async {
     final hora = formatoHora(minutos);
     final cuerpo = '${m.tituloEn(diaDeLaDosis)} · $hora';
     final notas = m.notas.trim().isEmpty ? '' : '\n${m.notas.trim()}';
     final cuerpoLargo = '$cuerpo$notas\nToca aquí cuando te la tomes.';
+    final frase = insistencia
+        ? 'aún no marcas tu pastilla ⏰'
+        : 'es hora de tu pastilla 💊';
     final titulo = nombre.trim().isEmpty
-        ? 'Es hora de tu pastilla 💊'
-        : '${nombre.trim()}, es hora de tu pastilla 💊';
+        ? '${frase[0].toUpperCase()}${frase.substring(1)}'
+        : '${nombre.trim()}, $frase';
 
     await _plugin.zonedSchedule(
       id: id,
       title: titulo,
       body: cuerpo,
       scheduledDate: cuando,
-      notificationDetails: _detalles(cuerpoLargo),
+      notificationDetails: _detalles(cuerpoLargo, tag: _tag(m.id, minutos)),
       androidScheduleMode: modo,
       matchDateTimeComponents: repetir,
       payload: jsonEncode({

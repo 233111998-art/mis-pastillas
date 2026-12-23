@@ -70,6 +70,8 @@ class _SukeyAppState extends State<SukeyApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       // Actualiza "pendiente" / "ya pasó la hora" al volver a la app.
       AppState.instance.refrescar();
+      // Renueva las alarmas de los próximos días.
+      AppState.instance.reprogramarAvisos();
     }
   }
 
