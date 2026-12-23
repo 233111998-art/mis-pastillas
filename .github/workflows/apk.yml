@@ -1,0 +1,41 @@
+name: Compilar APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - name: Preparar la firma
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/familia.keystore"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/familia.keystore" >> "$GITHUB_ENV"
+      - run: flutter build apk --release
+      - name: Publicar en Releases
+        if: env.KEYSTORE_B64 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk mis-pastillas-2.apk
+          TAG="v$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" mis-pastillas-2.apk --clobber
+          else
+            gh release create "$TAG" mis-pastillas-2.apk --title "Mis Pastillas 2 ($TAG)" --notes "Alarma fuerte que se repite cada 10 minutos."
+          fi

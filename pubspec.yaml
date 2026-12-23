@@ -2,7 +2,7 @@ name: sukey_pastillas
 description: "Recordatorio de pastillas y agenda médica para la familia."
 publish_to: 'none'
 
-version: 1.2.0+3
+version: 2.0.0+4
 
 environment:
   sdk: ^3.8.0

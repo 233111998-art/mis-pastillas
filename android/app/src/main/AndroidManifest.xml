@@ -12,7 +12,7 @@
         android:maxSdkVersion="32" />
 
     <application
-        android:label="Mis Pastillas"
+        android:label="Mis Pastillas 2"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
