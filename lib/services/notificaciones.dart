@@ -120,7 +120,7 @@ class Notificaciones {
     }
 
     await _android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         canalId,
         canalNombre,
         description: 'Avisos para tomar tus pastillas a tiempo',
