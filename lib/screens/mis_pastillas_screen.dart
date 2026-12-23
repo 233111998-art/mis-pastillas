@@ -51,6 +51,39 @@ class MisPastillasScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _importar(BuildContext context) async {
+    var texto = '';
+    final codigo = await showDialog<String>(
+      context: context,
+      builder: (contexto) => AlertDialog(
+        title: const Text('Importar pastillas'),
+        content: TextField(
+          autofocus: true,
+          minLines: 3,
+          maxLines: 6,
+          decoration: const InputDecoration(hintText: 'Pega aquí el código'),
+          onChanged: (v) => texto = v,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(contexto).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(100, 50)),
+            onPressed: () => Navigator.of(contexto).pop(texto),
+            child: const Text('Importar'),
+          ),
+        ],
+      ),
+    );
+    if (codigo == null) return;
+    final ok = await AppState.instance.importar(codigo);
+    mostrarMensaje(ok
+        ? 'Listo, se cargaron tus pastillas y citas.'
+        : 'El código no está completo. Cópialo otra vez.');
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -83,6 +116,17 @@ class MisPastillasScreen extends StatelessWidget {
                 icono: Icons.medication_rounded,
               ),
             ),
+            if (!AppState.instance.yaImporto)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _importar(context),
+                    icon: const Icon(Icons.download_rounded),
+                    label: const Text('Importar (solo una vez)'),
+                  ),
+                ),
+              ),
             if (todas.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,

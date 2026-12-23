@@ -19,6 +19,8 @@ class AppState extends ChangeNotifier {
   static const _kCitas = 'citas_v1';
   static const _kNombre = 'perfil_nombre';
   static const _kMasculino = 'perfil_masculino';
+  static const _kImportado = 'importado_v1';
+  static const _prefijoCodigo = 'MP1:';
 
   /// Cuántos días de historial se guardan.
   static const diasDeHistorial = 60;
@@ -36,6 +38,10 @@ class AppState extends ChangeNotifier {
   List<Medicina> _medicinas = [];
   Map<String, DateTime> _tomas = {};
   List<Cita> _citas = [];
+  bool _yaImporto = false;
+
+  /// La importación solo se permite una vez.
+  bool get yaImporto => _yaImporto;
 
   /// Pestaña visible en la pantalla principal.
   final ValueNotifier<int> pestana = ValueNotifier<int>(pestanaHoy);
@@ -112,8 +118,53 @@ class AppState extends ChangeNotifier {
       debugPrint('No se pudieron leer las citas: $e');
     }
 
+    try {
+      _yaImporto = (await _prefs.getBool(_kImportado)) ?? false;
+    } catch (e) {
+      debugPrint('No se pudo leer la marca de importación: $e');
+    }
+
     _limpiarTomasViejas();
     notifyListeners();
+  }
+
+  /// Carga pastillas y citas desde un código de texto. Solo funciona una vez.
+  /// Devuelve false si ya se usó o si el código no está completo.
+  Future<bool> importar(String codigo) async {
+    if (_yaImporto) return false;
+    final List<Medicina> medicinas;
+    final List<Cita> citas;
+    try {
+      final limpio = codigo.replaceAll(RegExp(r'\s'), '');
+      if (!limpio.startsWith(_prefijoCodigo)) return false;
+      final texto = utf8.decode(base64Decode(limpio.substring(_prefijoCodigo.length)));
+      final datos = jsonDecode(texto) as Map<String, dynamic>;
+      medicinas = (datos['medicinas'] as List<dynamic>)
+          .map((e) => Medicina.fromJson(e as Map<String, dynamic>))
+          .toList();
+      citas = (datos['citas'] as List<dynamic>)
+          .map((e) => Cita.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('Código de importación inválido: $e');
+      return false;
+    }
+
+    _yaImporto = true;
+    final idsMedicinas = medicinas.map((m) => m.id).toSet();
+    final idsCitas = citas.map((c) => c.id).toSet();
+    _medicinas = [
+      ..._medicinas.where((m) => !idsMedicinas.contains(m.id)),
+      ...medicinas,
+    ];
+    _citas = [..._citas.where((c) => !idsCitas.contains(c.id)), ...citas];
+    _ordenarCitas();
+    await _guardarMedicinas();
+    await _guardarCitas();
+    await _prefs.setBool(_kImportado, true);
+    notifyListeners();
+    await reprogramarAvisos();
+    return true;
   }
 
   Future<void> _guardarMedicinas() => _prefs.setString(

@@ -37,5 +37,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" mis-pastillas-2.apk --clobber
           else
-            gh release create "$TAG" mis-pastillas-2.apk --title "Mis Pastillas 2 ($TAG)" --notes "Alarma fuerte que se repite cada 10 minutos."
+            gh release create "$TAG" mis-pastillas-2.apk --title "Mis Pastillas 2 ($TAG)" --notes "Alarma fuerte cada 10 minutos e importar datos una sola vez."
           fi
