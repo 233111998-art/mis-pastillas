@@ -10,6 +10,7 @@ import '../models/medicina.dart';
 import '../services/notificaciones.dart';
 import '../theme.dart';
 import '../utils/fechas.dart';
+import '../widgets/avance.dart';
 import '../widgets/cita_widgets.dart';
 import '../widgets/comunes.dart';
 import '../widgets/confirmar_toma_sheet.dart';
@@ -26,6 +27,9 @@ class HoyScreen extends StatefulWidget {
 
 class _HoyScreenState extends State<HoyScreen> {
   Timer? _reloj;
+
+  /// Grupos que la persona abrió o cerró a mano.
+  final Map<String, bool> _abiertos = {};
 
   @override
   void initState() {
@@ -48,11 +52,8 @@ class _HoyScreenState extends State<HoyScreen> {
       mostrarMensaje('Todavía no es hora de esta toma.');
       return;
     }
-    final hora = AppState.instance.tomadaA(d.medicina.id, d.dia, d.minutos);
     mostrarMensaje(
-      hora == null
-          ? 'Toma registrada'
-          : '✓ Toma de ${d.medicina.nombre} registrada a las ${formatoHoraDe(hora)}',
+      '✓ ${d.medicina.nombre} registrada. ${mensajeAnimo(d.medicina, d.dia)}',
       accion: SnackBarAction(
         label: 'Deshacer',
         onPressed: () => AppState.instance.desmarcar(d.medicina.id, d.dia, d.minutos),
@@ -137,28 +138,224 @@ class _HoyScreenState extends State<HoyScreen> {
                   ),
                 ),
               )
-            else ...[
-              const SliverPadding(
-                padding: EdgeInsets.fromLTRB(20, 22, 20, 0),
-                sliver: SliverToBoxAdapter(child: TituloSeccion('Tus tomas de hoy')),
-              ),
+            else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
-                sliver: SliverList.separated(
-                  itemCount: dosis.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, i) => TarjetaDosis(
-                    dosis: dosis[i],
-                    ahora: ahora,
-                    alMarcar: () => _marcar(dosis[i]),
-                    alTocar: () => _abrir(dosis[i]),
-                  ),
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+                sliver: SliverList.list(children: _contenido(dosis, ahora)),
               ),
-            ],
           ],
         );
       },
+    );
+  }
+
+  List<Widget> _contenido(List<Dosis> dosis, DateTime ahora) {
+    final sinTomar = dosis.where((d) => d.tomadaA == null).toList();
+    final atrasadas =
+        sinTomar.where((d) => d.estado(ahora) == EstadoDosis.atrasada).toList();
+    final Dosis? sigue = atrasadas.isNotEmpty
+        ? atrasadas.first
+        : sinTomar.isNotEmpty
+            ? sinTomar.first
+            : null;
+
+    const grupos = [
+      (nombre: 'Madrugada', desde: 0, hasta: 7 * 60),
+      (nombre: 'Mañana', desde: 7 * 60, hasta: 12 * 60),
+      (nombre: 'Tarde', desde: 12 * 60, hasta: 19 * 60),
+      (nombre: 'Noche', desde: 19 * 60, hasta: 24 * 60),
+    ];
+
+    return [
+      if (sigue == null)
+        const Tarjeta(
+          child: Text(
+            '¡Completaste todas las de hoy! 🎉',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+        )
+      else
+        _Siguiente(
+          dosis: sigue,
+          ahora: ahora,
+          otrasAtrasadas: atrasadas.length > 1 ? atrasadas.length - 1 : 0,
+          alMarcar: () => _marcar(sigue),
+          alTocar: () => _abrir(sigue),
+        ),
+      const SizedBox(height: 18),
+      for (final g in grupos)
+        if (dosis.any((d) => d.minutos >= g.desde && d.minutos < g.hasta))
+          _grupo(
+            g.nombre,
+            dosis.where((d) => d.minutos >= g.desde && d.minutos < g.hasta).toList(),
+            ahora,
+          ),
+    ];
+  }
+
+  Widget _grupo(String nombre, List<Dosis> tomas, DateTime ahora) {
+    final atrasadas =
+        tomas.where((d) => d.estado(ahora) == EstadoDosis.atrasada).length;
+    final porTomar = tomas.where((d) => d.tomadaA == null).length;
+    final abierto = _abiertos[nombre] ?? atrasadas > 0;
+    final resumen = porTomar == 0
+        ? 'Todo listo ✓'
+        : atrasadas > 0
+            ? '$atrasadas sin marcar · $porTomar por tomar'
+            : '$porTomar por tomar · desde ${formatoHora(tomas.firstWhere((d) => d.tomadaA == null).minutos)}';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Tarjeta(
+        padding: EdgeInsets.zero,
+        borde: atrasadas > 0 ? Cafe.ambar : null,
+        child: Column(
+          children: [
+            ListTile(
+              minVerticalPadding: 14,
+              title: Text(
+                nombre,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+              subtitle: Text(
+                resumen,
+                style: TextStyle(
+                  fontSize: 16,
+                  color: atrasadas > 0 ? Cafe.ambar : Cafe.textoSuave,
+                ),
+              ),
+              trailing: Icon(abierto ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+              onTap: () => setState(() => _abiertos[nombre] = !abierto),
+            ),
+            if (abierto)
+              for (final d in tomas)
+                ListTile(
+                  leading: Icon(
+                    d.tomadaA != null
+                        ? Icons.check_circle_rounded
+                        : d.estado(ahora) == EstadoDosis.atrasada
+                            ? Icons.schedule_rounded
+                            : Icons.circle_outlined,
+                    color: d.tomadaA != null
+                        ? Cafe.verde
+                        : Cafe.colorPastilla(d.medicina.color),
+                  ),
+                  title: Text(
+                    d.medicina.nombre,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: d.dosisTexto.isEmpty && d.medicina.notas.trim().isEmpty
+                      ? null
+                      : Text(
+                          [d.dosisTexto, d.medicina.notas.trim()]
+                              .where((t) => t.isNotEmpty)
+                              .join(' · '),
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                  trailing: Text(
+                    formatoHora(d.minutos),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  onTap: () => _abrir(d),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// La toma que sigue (o la que falta por marcar), en grande.
+class _Siguiente extends StatelessWidget {
+  const _Siguiente({
+    required this.dosis,
+    required this.ahora,
+    required this.otrasAtrasadas,
+    required this.alMarcar,
+    required this.alTocar,
+  });
+
+  final Dosis dosis;
+  final DateTime ahora;
+  final int otrasAtrasadas;
+  final VoidCallback alMarcar;
+  final VoidCallback alTocar;
+
+  String get _cuanto {
+    if (dosis.estado(ahora) == EstadoDosis.atrasada) return 'YA ES HORA';
+    final faltan = dosis.momento.difference(ahora).inMinutes + 1;
+    if (faltan < 60) return 'SIGUE · en $faltan min';
+    return 'SIGUE · en ${faltan ~/ 60} h ${faltan % 60} min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disponible = dosis.disponible(ahora);
+    return Material(
+      color: Cafe.espresso,
+      borderRadius: BorderRadius.circular(28),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: alTocar,
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _cuanto,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Cafe.latte,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                formatoHora(dosis.minutos),
+                style: const TextStyle(
+                  fontSize: 46,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+              Text(
+                dosis.medicina.nombre,
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+              for (final t in [dosis.dosisTexto, dosis.medicina.notas.trim()])
+                if (t.isNotEmpty)
+                  Text(t, style: const TextStyle(fontSize: 19, color: Cafe.latte)),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Cafe.verde,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: Cafe.cafe,
+                  disabledForegroundColor: Cafe.latte,
+                  minimumSize: const Size.fromHeight(60),
+                ),
+                onPressed: disponible ? alMarcar : null,
+                icon: Icon(disponible ? Icons.check_rounded : Icons.lock_clock_rounded),
+                label: Text(disponible ? 'Ya me la tomé' : 'Todavía no es la hora'),
+              ),
+              if (otrasAtrasadas > 0) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Además, $otrasAtrasadas sin marcar abajo',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 16, color: Cafe.latte),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -174,20 +371,12 @@ class _Encabezado extends StatelessWidget {
   final int total;
   final int tomadas;
 
-  String get _mensaje {
-    if (total == 0) return 'Nada pendiente por hoy';
-    if (tomadas == total) return '¡Completaste todas las de hoy! 🎉';
-    if (tomadas == 0) return 'Aún no registras ninguna';
-    return '¡Vas muy bien, sigue así!';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final avance = total == 0 ? 0.0 : tomadas / total;
     final arriba = MediaQuery.paddingOf(context).top;
 
     return Container(
-      padding: EdgeInsets.fromLTRB(24, arriba + 18, 16, 26),
+      padding: EdgeInsets.fromLTRB(24, arriba + 14, 16, 18),
       decoration: const BoxDecoration(
         gradient: Cafe.degradado,
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(36)),
@@ -242,220 +431,15 @@ class _Encabezado extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 22),
-          Container(
-            padding: const EdgeInsets.all(16),
-            margin: const EdgeInsets.only(right: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 72,
-                  height: 72,
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: avance),
-                    duration: const Duration(milliseconds: 700),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, valor, _) => Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CircularProgressIndicator(
-                          value: valor,
-                          strokeWidth: 8,
-                          strokeCap: StrokeCap.round,
-                          backgroundColor: Colors.white.withValues(alpha: 0.18),
-                          valueColor: const AlwaysStoppedAnimation(Cafe.caramelo),
-                        ),
-                        Center(
-                          child: Text(
-                            '$tomadas/$total',
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _mensaje,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        total == 1
-                            ? '$tomadas de 1 toma registrada'
-                            : '$tomadas de $total tomas registradas',
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: Colors.white.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          const SizedBox(height: 10),
+          Text(
+            total == 1 ? '$tomadas de 1 toma' : '$tomadas de $total tomas',
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tarjeta de una toma del día.
-class TarjetaDosis extends StatelessWidget {
-  const TarjetaDosis({
-    super.key,
-    required this.dosis,
-    required this.ahora,
-    required this.alMarcar,
-    required this.alTocar,
-  });
-
-  final Dosis dosis;
-  final DateTime ahora;
-  final VoidCallback alMarcar;
-  final VoidCallback alTocar;
-
-  int get _minutosDesbloqueo {
-    final m = dosis.minutos - kMinutosAntesPermitidos;
-    return m < 0 ? 0 : m;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = dosis.medicina;
-    final estado = dosis.estado(ahora);
-    final tomada = estado == EstadoDosis.tomada;
-    final atrasada = estado == EstadoDosis.atrasada;
-
-    return Tarjeta(
-      onTap: alTocar,
-      color: tomada ? const Color(0xFFF1F5EC) : Cafe.espuma,
-      borde: tomada
-          ? Cafe.verde.withValues(alpha: 0.35)
-          : atrasada
-              ? Cafe.ambar.withValues(alpha: 0.55)
-              : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconoPastilla(color: Cafe.colorPastilla(m.color)),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      m.nombre,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-                    ),
-                    if (dosis.dosisTexto.isNotEmpty)
-                      Text(
-                        m.cambiaPorDia ? 'Hoy toca: ${dosis.dosisTexto}' : dosis.dosisTexto,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: m.cambiaPorDia ? Cafe.caramelo : Cafe.cafeMedio,
-                        ),
-                      ),
-                    if (m.notas.trim().isNotEmpty)
-                      Text(
-                        m.notas.trim(),
-                        style: const TextStyle(fontSize: 15, color: Cafe.textoSuave),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    formatoHora(dosis.minutos),
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                  if (!m.esPermanente)
-                    const Text(
-                      'Temporal',
-                      style: TextStyle(fontSize: 13, color: Cafe.textoSuave),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (tomada)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Etiqueta(
-                icono: Icons.check_circle_rounded,
-                texto: 'Tomada a las ${formatoHoraDe(dosis.tomadaA!)}',
-                color: Cafe.verde,
-                fondo: Cafe.verdeClaro,
-              ),
-            )
-          else ...[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: atrasada
-                  ? const Etiqueta(
-                      icono: Icons.schedule_rounded,
-                      texto: 'Ya pasó la hora',
-                      color: Cafe.ambar,
-                      fondo: Cafe.ambarClaro,
-                    )
-                  : const Etiqueta(
-                      icono: Icons.hourglass_top_rounded,
-                      texto: 'Pendiente',
-                      color: Cafe.cafe,
-                      fondo: Cafe.latte,
-                    ),
-            ),
-            const SizedBox(height: 12),
-            if (atrasada)
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Cafe.cafe,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                onPressed: alMarcar,
-                icon: const Icon(Icons.check_rounded, size: 26),
-                label: const Text('Ya me la tomé'),
-              )
-            else
-              // Bloqueado hasta la hora de la toma.
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  disabledBackgroundColor: const Color(0xFFEFE6DC),
-                  disabledForegroundColor: Cafe.textoSuave,
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                onPressed: null,
-                icon: const Icon(Icons.lock_clock_rounded, size: 24),
-                label: Text('Se activa a las ${formatoHora(_minutosDesbloqueo)}'),
-              ),
-          ],
         ],
       ),
     );

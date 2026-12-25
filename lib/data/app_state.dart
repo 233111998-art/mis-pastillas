@@ -128,6 +128,15 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Código de texto con las pastillas y citas, para "Importar".
+  String crearCopia() {
+    final datos = jsonEncode({
+      'medicinas': _medicinas.map((m) => m.toJson()).toList(),
+      'citas': _citas.map((c) => c.toJson()).toList(),
+    });
+    return '$_prefijoCodigo${base64Encode(utf8.encode(datos))}';
+  }
+
   /// Carga pastillas y citas desde un código de texto. Solo funciona una vez.
   /// Devuelve false si ya se usó o si el código no está completo.
   Future<bool> importar(String codigo) async {

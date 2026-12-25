@@ -5,6 +5,7 @@ import '../data/app_state.dart';
 import '../models/medicina.dart';
 import '../theme.dart';
 import '../utils/fechas.dart';
+import 'avance.dart';
 import 'comunes.dart';
 
 /// Abre la hoja que pregunta "¿Ya te tomaste tu pastilla?" o que avisa
@@ -266,6 +267,20 @@ class _ConfirmarTomaSheetState extends State<ConfirmarTomaSheet> {
           style: const TextStyle(fontSize: 18, color: Cafe.textoSuave),
         ),
         const SizedBox(height: 18),
+        Text(
+          mensajeAnimo(widget.medicina, widget.dia),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            color: Cafe.cafe,
+          ),
+        ),
+        if (!widget.medicina.esPermanente) ...[
+          const SizedBox(height: 10),
+          BarraAvance(medicina: widget.medicina, hoy: widget.dia),
+        ],
+        const SizedBox(height: 14),
         _resumen(),
         const SizedBox(height: 24),
         FilledButton(

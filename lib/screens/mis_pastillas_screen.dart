@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../data/app_state.dart';
 import '../models/medicina.dart';
 import '../theme.dart';
 import '../utils/fechas.dart';
+import '../widgets/avance.dart';
 import '../widgets/comunes.dart';
 import '../widgets/encabezado.dart';
 import 'editar_pastilla_screen.dart';
@@ -49,6 +51,11 @@ class MisPastillasScreen extends StatelessWidget {
       await AppState.instance.eliminarMedicina(m.id);
       mostrarMensaje('${m.nombre} se quitó de tu lista.');
     }
+  }
+
+  Future<void> _copiaDeSeguridad() async {
+    await Clipboard.setData(ClipboardData(text: AppState.instance.crearCopia()));
+    mostrarMensaje('Copia lista. Pégala en WhatsApp para guardarla.');
   }
 
   Future<void> _importar(BuildContext context) async {
@@ -181,6 +188,12 @@ class MisPastillasScreen extends StatelessWidget {
                           alEliminar: () => _eliminar(context, m),
                         ),
                     ],
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _copiaDeSeguridad,
+                      icon: const Icon(Icons.save_rounded),
+                      label: const Text('Crear copia de seguridad'),
+                    ),
                   ],
                 ),
               ),
@@ -225,7 +238,8 @@ class _TarjetaMedicina extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Tarjeta(
-        onTap: alEditar,
+        onTap: () => mostrarAnimo(context, m, alEditar: alEditar),
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
         color: terminada ? const Color(0xFFF3ECE4) : Cafe.espuma,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -247,9 +261,16 @@ class _TarjetaMedicina extends StatelessWidget {
                         ),
                       ),
                       Text(
+                        m.horarios.map(formatoHora).join(' · '),
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                      Text(
                         _descripcionDuracion,
                         style: const TextStyle(fontSize: 15, color: Cafe.textoSuave),
                       ),
+                      if (m.cambiaPorDia)
+                        for (final linea in m.resumenDosisPorDia())
+                          Text(linea, style: const TextStyle(fontSize: 15)),
                     ],
                   ),
                 ),
@@ -281,64 +302,11 @@ class _TarjetaMedicina extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                Etiqueta(
-                  icono: m.esPermanente ? Icons.all_inclusive_rounded : Icons.date_range_rounded,
-                  texto: m.esPermanente ? 'Para siempre' : 'Por ${m.dias} días',
-                  color: Cafe.cafe,
-                  fondo: Cafe.latte,
-                ),
-                for (final minutos in m.horarios)
-                  Etiqueta(
-                    icono: Icons.schedule_rounded,
-                    texto: formatoHora(minutos),
-                    color: Cafe.espresso,
-                    fondo: const Color(0xFFF3E9DE),
-                  ),
-              ],
-            ),
-            if (m.cambiaPorDia) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Cafe.crema,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Dosis según el día',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: Cafe.textoSuave,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    for (final linea in m.resumenDosisPorDia())
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          linea,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-            if (m.notas.trim().isNotEmpty) ...[
+            if (!m.esPermanente) ...[
               const SizedBox(height: 10),
-              Text(
-                m.notas.trim(),
-                style: const TextStyle(fontSize: 15, color: Cafe.cafeMedio),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: BarraAvance(medicina: m, hoy: hoy),
               ),
             ],
           ],
