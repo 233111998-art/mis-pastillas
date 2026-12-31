@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app.dart';
 import '../config.dart';
 import '../data/app_state.dart';
 import '../models/medicina.dart';
@@ -7,6 +8,7 @@ import '../theme.dart';
 import '../utils/fechas.dart';
 import 'avance.dart';
 import 'comunes.dart';
+import 'posponer.dart';
 
 /// Abre la hoja que pregunta "¿Ya te tomaste tu pastilla?" o que avisa
 /// "Ya te la tomaste" si esa dosis ya estaba registrada.
@@ -196,6 +198,16 @@ class _ConfirmarTomaSheetState extends State<ConfirmarTomaSheet> {
           onPressed: _marcar,
           icon: const Icon(Icons.check_circle_rounded, size: 28),
           label: const Text('Sí, ya me la tomé', style: TextStyle(fontSize: 20)),
+        ),
+        const SizedBox(height: 12),
+        BotonesPosponer(
+          alElegir: (min) async {
+            final nav = Navigator.of(context);
+            await _estado.posponer(
+                widget.medicina.id, widget.dia, widget.minutos, min);
+            mostrarMensaje('Te vuelvo a avisar en $min minutos.');
+            nav.pop();
+          },
         ),
         const SizedBox(height: 12),
         OutlinedButton(

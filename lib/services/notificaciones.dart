@@ -20,13 +20,15 @@ class RespuestaAviso {
     required this.minutos,
     required this.dia,
     required this.desdeBoton,
+    this.posponer = 0,
   }) : citaId = null;
 
   const RespuestaAviso.cita(String this.citaId)
       : medId = '',
         minutos = 0,
         dia = null,
-        desdeBoton = false;
+        desdeBoton = false,
+        posponer = 0;
 
   final String medId;
   final int minutos;
@@ -34,6 +36,9 @@ class RespuestaAviso {
 
   /// true si tocaron el botón "Ya me la tomé" del aviso.
   final bool desdeBoton;
+
+  /// Minutos elegidos en "Posponer" (0 = no se pospuso).
+  final int posponer;
 
   /// Si el aviso era de una consulta o laboratorio.
   final String? citaId;
@@ -48,14 +53,21 @@ class Notificaciones {
   static final Notificaciones instance = Notificaciones._();
 
   // Android no deja cambiar el sonido de un canal ya creado: por eso es uno nuevo.
-  static const String canalId = 'alarma_pastillas_v1';
-  static const String canalNombre = 'Alarma de pastillas';
-  static const _sonido = RawResourceAndroidNotificationSound('alarma_pastilla');
+  // Un canal por volumen, porque cada canal tiene su sonido fijo.
+  static const List<({String id, String nombre, String sonido})> _canales = [
+    (id: 'alarma_pastillas_suave_v1', nombre: 'Alarma suave', sonido: 'alarma_suave'),
+    (id: 'alarma_pastillas_media_v1', nombre: 'Alarma media', sonido: 'alarma_media'),
+    (id: 'alarma_pastillas_v1', nombre: 'Alarma fuerte', sonido: 'alarma_pastilla'),
+  ];
+
+  /// 0 = suave, 1 = media, 2 = fuerte.
+  int volumen = 1;
   static final Int64List _vibracion =
       Int64List.fromList([0, 800, 300, 800, 300, 800]);
   static const String canalCitasId = 'recordatorio_citas';
   static const String canalCitasNombre = 'Consultas y laboratorios';
   static const String accionTomada = 'ya_me_la_tome';
+  static const String accionPosponer = 'posponer_';
   static const String categoriaIOS = 'dosis';
   static const String idPrueba = 'prueba';
 
@@ -119,17 +131,19 @@ class Notificaciones {
       respuestaInicial = _interpretar(respuesta);
     }
 
-    await _android?.createNotificationChannel(
-      AndroidNotificationChannel(
-        canalId,
-        canalNombre,
-        description: 'Avisos para tomar tus pastillas a tiempo',
-        importance: Importance.max,
-        sound: _sonido,
-        audioAttributesUsage: AudioAttributesUsage.alarm,
-        vibrationPattern: _vibracion,
-      ),
-    );
+    for (final c in _canales) {
+      await _android?.createNotificationChannel(
+        AndroidNotificationChannel(
+          c.id,
+          c.nombre,
+          description: 'Avisos para tomar tus pastillas a tiempo',
+          importance: Importance.max,
+          sound: RawResourceAndroidNotificationSound(c.sonido),
+          audioAttributesUsage: AudioAttributesUsage.alarm,
+          vibrationPattern: _vibracion,
+        ),
+      );
+    }
     await _android?.createNotificationChannel(
       const AndroidNotificationChannel(
         canalCitasId,
@@ -206,6 +220,9 @@ class Notificaciones {
         minutos: minutos,
         dia: fecha != null ? fechaDesdeClave(fecha) : diaDeLaDosis(minutos, DateTime.now()),
         desdeBoton: respuesta.actionId == accionTomada,
+        posponer: (respuesta.actionId ?? '').startsWith(accionPosponer)
+            ? int.tryParse(respuesta.actionId!.substring(accionPosponer.length)) ?? 0
+            : 0,
       );
     } catch (e) {
       debugPrint('Aviso con datos desconocidos: $e');
@@ -218,10 +235,11 @@ class Notificaciones {
   // ---------------------------------------------------------------------------
 
   NotificationDetails _detalles(String cuerpoLargo, {String? tag}) {
+    final canal = _canales[volumen.clamp(0, 2)];
     return NotificationDetails(
       android: AndroidNotificationDetails(
-        canalId,
-        canalNombre,
+        canal.id,
+        canal.nombre,
         channelDescription: 'Avisos para tomar tus pastillas a tiempo',
         icon: 'ic_notificacion',
         color: const Color(0xFF6F4E37),
@@ -231,7 +249,7 @@ class Notificaciones {
         visibility: NotificationVisibility.public,
         ticker: 'Hora de tu pastilla',
         tag: tag,
-        sound: _sonido,
+        sound: RawResourceAndroidNotificationSound(canal.sonido),
         audioAttributesUsage: AudioAttributesUsage.alarm,
         vibrationPattern: _vibracion,
         // 4 = FLAG_INSISTENT: el sonido se repite hasta que atiendan el aviso...
@@ -243,6 +261,18 @@ class Notificaciones {
           AndroidNotificationAction(
             accionTomada,
             'Ya me la tomé ✓',
+            showsUserInterface: true,
+            cancelNotification: true,
+          ),
+          AndroidNotificationAction(
+            '${accionPosponer}10',
+            'Posponer 10 min',
+            showsUserInterface: true,
+            cancelNotification: true,
+          ),
+          AndroidNotificationAction(
+            '${accionPosponer}30',
+            'Posponer 30 min',
             showsUserInterface: true,
             cancelNotification: true,
           ),
@@ -291,6 +321,7 @@ class Notificaciones {
     required List<Cita> citas,
     required String nombre,
     required bool Function(String medId, DateTime dia, int minutos) yaTomada,
+    required DateTime? Function(String medId, DateTime dia, int minutos) pospuesta,
   }) async {
     if (!_listo) return;
 
@@ -353,8 +384,12 @@ class Notificaciones {
       for (final m in medicinas.where((m) => m.activaEn(dia))) {
         for (final minutos in m.horarios) {
           if (yaTomada(m.id, dia, minutos)) continue;
-          final base = _en(dia, minutos);
-          for (var i = 1; i <= kRepeticiones; i++) {
+          // Si la pospuso, vuelve a sonar a la hora elegida y de ahí insiste.
+          final hasta = pospuesta(m.id, dia, minutos);
+          final base = hasta == null
+              ? _en(dia, minutos)
+              : tz.TZDateTime.from(hasta, tz.local);
+          for (var i = hasta == null ? 1 : 0; i <= kRepeticiones; i++) {
             final cuando = base.add(Duration(minutes: kMinutosEntreAlarmas * i));
             if (cuando.isAfter(ahora)) {
               repeticiones.add((m: m, dia: dia, minutos: minutos, cuando: cuando));

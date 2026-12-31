@@ -20,6 +20,8 @@ class AppState extends ChangeNotifier {
   static const _kNombre = 'perfil_nombre';
   static const _kMasculino = 'perfil_masculino';
   static const _kImportado = 'importado_v1';
+  static const _kPospuestas = 'pospuestas_v1';
+  static const _kVolumen = 'volumen_v1';
   static const _prefijoCodigo = 'MP1:';
 
   /// Cuántos días de historial se guardan.
@@ -39,6 +41,45 @@ class AppState extends ChangeNotifier {
   Map<String, DateTime> _tomas = {};
   List<Cita> _citas = [];
   bool _yaImporto = false;
+  Map<String, DateTime> _pospuestas = {};
+  int _volumen = 1;
+
+  /// Volumen de la alarma: 0 = suave, 1 = media, 2 = fuerte.
+  int get volumen => _volumen;
+
+  Future<void> cambiarVolumen(int valor) async {
+    _volumen = valor;
+    Notificaciones.instance.volumen = valor;
+    notifyListeners();
+    await _prefs.setInt(_kVolumen, valor);
+    await reprogramarAvisos();
+  }
+
+  /// Hasta cuándo está pospuesta una toma, si todavía no llega esa hora.
+  DateTime? pospuestaHasta(String medId, DateTime dia, int minutos) {
+    final hasta = _pospuestas[claveToma(medId, dia, minutos)];
+    return hasta != null && hasta.isAfter(DateTime.now()) ? hasta : null;
+  }
+
+  Future<void> posponer(String medId, DateTime dia, int minutos, int espera) async {
+    final clave = claveToma(medId, dia, minutos);
+    if (_tomas.containsKey(clave)) return;
+    if (!tomaDisponible(dia, minutos, DateTime.now())) return;
+    _pospuestas[clave] = DateTime.now().add(Duration(minutes: espera));
+    notifyListeners();
+    await _guardarPospuestas();
+    try {
+      await Notificaciones.instance.quitarAviso(medId, minutos);
+    } catch (e) {
+      debugPrint('No se pudo quitar la alarma: $e');
+    }
+    await reprogramarAvisos();
+  }
+
+  Future<void> _guardarPospuestas() => _prefs.setString(
+        _kPospuestas,
+        jsonEncode(_pospuestas.map((k, v) => MapEntry(k, v.toIso8601String()))),
+      );
 
   /// La importación solo se permite una vez.
   bool get yaImporto => _yaImporto;
@@ -122,6 +163,20 @@ class AppState extends ChangeNotifier {
       _yaImporto = (await _prefs.getBool(_kImportado)) ?? false;
     } catch (e) {
       debugPrint('No se pudo leer la marca de importación: $e');
+    }
+
+    try {
+      _volumen = (await _prefs.getInt(_kVolumen)) ?? 1;
+      Notificaciones.instance.volumen = _volumen;
+      final raw = await _prefs.getString(_kPospuestas);
+      if (raw != null) {
+        final mapa = jsonDecode(raw) as Map<String, dynamic>;
+        final ayer = DateTime.now().subtract(const Duration(days: 1));
+        _pospuestas = mapa.map((k, v) => MapEntry(k, DateTime.parse(v as String)))
+          ..removeWhere((_, hasta) => hasta.isBefore(ayer));
+      }
+    } catch (e) {
+      debugPrint('No se pudo leer el volumen o lo pospuesto: $e');
     }
 
     _limpiarTomasViejas();
@@ -221,6 +276,7 @@ class AppState extends ChangeNotifier {
           citas: List.of(_citas),
           nombre: _nombre,
           yaTomada: (id, dia, min) => tomadaA(id, dia, min) != null,
+          pospuesta: (id, dia, min) => _pospuestas[claveToma(id, dia, min)],
         );
       } catch (e) {
         debugPrint('No se pudieron programar los avisos: $e');
@@ -276,7 +332,9 @@ class AppState extends ChangeNotifier {
     if (_tomas.containsKey(clave)) return true; // ya estaba registrada
     if (!tomaDisponible(dia, minutos, DateTime.now())) return false;
     _tomas[clave] = DateTime.now();
+    _pospuestas.remove(clave);
     notifyListeners();
+    await _guardarPospuestas();
     await _guardarTomas();
     try {
       await Notificaciones.instance.quitarAviso(medId, minutos);

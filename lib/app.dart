@@ -120,6 +120,12 @@ class _SukeyAppState extends State<SukeyApp> with WidgetsBindingObserver {
       return;
     }
 
+    if (respuesta.posponer > 0) {
+      await estado.posponer(medicina.id, dia, respuesta.minutos, respuesta.posponer);
+      mostrarMensaje('Te vuelvo a avisar en ${respuesta.posponer} minutos.');
+      return;
+    }
+
     var recienMarcada = false;
     if (respuesta.desdeBoton && estado.tomadaA(medicina.id, dia, respuesta.minutos) == null) {
       recienMarcada = await estado.marcarTomada(medicina.id, dia, respuesta.minutos);

@@ -14,6 +14,7 @@ import '../widgets/avance.dart';
 import '../widgets/cita_widgets.dart';
 import '../widgets/comunes.dart';
 import '../widgets/confirmar_toma_sheet.dart';
+import '../widgets/posponer.dart';
 import 'registro_screen.dart';
 
 class HoyScreen extends StatefulWidget {
@@ -181,6 +182,11 @@ class _HoyScreenState extends State<HoyScreen> {
           ahora: ahora,
           otrasAtrasadas: atrasadas.length > 1 ? atrasadas.length - 1 : 0,
           alMarcar: () => _marcar(sigue),
+          alPosponer: (min) async {
+            await AppState.instance
+                .posponer(sigue.medicina.id, sigue.dia, sigue.minutos, min);
+            mostrarMensaje('Te vuelvo a avisar en $min minutos.');
+          },
           alTocar: () => _abrir(sigue),
         ),
       const SizedBox(height: 18),
@@ -273,9 +279,11 @@ class _Siguiente extends StatelessWidget {
     required this.ahora,
     required this.otrasAtrasadas,
     required this.alMarcar,
+    required this.alPosponer,
     required this.alTocar,
   });
 
+  final void Function(int minutos) alPosponer;
   final Dosis dosis;
   final DateTime ahora;
   final int otrasAtrasadas;
@@ -283,6 +291,9 @@ class _Siguiente extends StatelessWidget {
   final VoidCallback alTocar;
 
   String get _cuanto {
+    final hasta = AppState.instance
+        .pospuestaHasta(dosis.medicina.id, dosis.dia, dosis.minutos);
+    if (hasta != null) return 'POSPUESTA · suena a las ${formatoHoraDe(hasta)}';
     if (dosis.estado(ahora) == EstadoDosis.atrasada) return 'YA ES HORA';
     final faltan = dosis.momento.difference(ahora).inMinutes + 1;
     if (faltan < 60) return 'SIGUE · en $faltan min';
@@ -344,6 +355,10 @@ class _Siguiente extends StatelessWidget {
                 icon: Icon(disponible ? Icons.check_rounded : Icons.lock_clock_rounded),
                 label: Text(disponible ? 'Ya me la tomé' : 'Todavía no es la hora'),
               ),
+              if (disponible) ...[
+                const SizedBox(height: 12),
+                BotonesPosponer(alElegir: alPosponer, color: Cafe.latte),
+              ],
               if (otrasAtrasadas > 0) ...[
                 const SizedBox(height: 10),
                 Text(
@@ -586,6 +601,22 @@ class _AjustesAvisosState extends State<_AjustesAvisos> {
             alPresionar: _activarExactos,
           ),
           const SizedBox(height: 22),
+          Text('Volumen de la alarma', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 10),
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Suave')),
+              ButtonSegment(value: 1, label: Text('Media')),
+              ButtonSegment(value: 2, label: Text('Fuerte')),
+            ],
+            selected: {AppState.instance.volumen},
+            onSelectionChanged: (s) async {
+              await AppState.instance.cambiarVolumen(s.first);
+              if (mounted) setState(() {});
+            },
+          ),
+          const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: _probarAhora,
             icon: const Icon(Icons.notifications_rounded),
